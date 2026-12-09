@@ -9,9 +9,14 @@ public class ControleurPersonnageAnime3D : MonoBehaviour
     [SerializeField] private float vitesseCourse = 5f;
     [SerializeField] private float vitesseRotation = 10f;
 
+    // Convertir le nom du paramètre en identifiant une seule fois
+    // est plus rapide que d'utiliser le texte "Vitesse" à chaque frame.
+    private static readonly int HashVitesse = Animator.StringToHash("Vitesse");
+
     private Rigidbody corps;
     private Animator animator;
     private Vector3 direction;
+    private bool court;
     private float vitesseAnimation;
 
     private void Awake()
@@ -19,7 +24,16 @@ public class ControleurPersonnageAnime3D : MonoBehaviour
         corps = GetComponent<Rigidbody>();
         animator = GetComponent<Animator>();
 
+        // Le script pilote déjà le déplacement : l'animation ne doit pas
+        // déplacer le personnage en plus (cause fréquente de saccades
+        // avec les animations Mixamo).
+        animator.applyRootMotion = false;
+
         corps.interpolation = RigidbodyInterpolation.Interpolate;
+
+        // Évite de traverser les colliders fins (ex. : la porte) à grande vitesse.
+        corps.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+
         corps.constraints =
             RigidbodyConstraints.FreezeRotationX |
             RigidbodyConstraints.FreezeRotationZ;
@@ -32,7 +46,8 @@ public class ControleurPersonnageAnime3D : MonoBehaviour
 
         direction = new Vector3(horizontal, 0f, vertical).normalized;
 
-        bool court = Input.GetKey(KeyCode.LeftShift);
+        // Lu une seule fois ici, réutilisé dans FixedUpdate.
+        court = Input.GetKey(KeyCode.LeftShift);
 
         if (direction.sqrMagnitude <= 0.01f)
             vitesseAnimation = 0f;
@@ -40,7 +55,7 @@ public class ControleurPersonnageAnime3D : MonoBehaviour
             vitesseAnimation = court ? 1f : 0.5f;
 
         animator.SetFloat(
-            "Vitesse",
+            HashVitesse,
             vitesseAnimation,
             0.1f,
             Time.deltaTime
@@ -49,17 +64,26 @@ public class ControleurPersonnageAnime3D : MonoBehaviour
 
     private void FixedUpdate()
     {
+        Vector3 vitesseActuelle = corps.linearVelocity;
+
         if (direction.sqrMagnitude <= 0.01f)
+        {
+            // Arrêt net à l'horizontale ; la gravité (axe Y) continue d'agir.
+            corps.linearVelocity = new Vector3(0f, vitesseActuelle.y, 0f);
             return;
+        }
 
-        bool court = Input.GetKey(KeyCode.LeftShift);
         float vitesse = court ? vitesseCourse : vitesseMarche;
+        Vector3 vitesseCible = direction * vitesse;
 
-        Vector3 nouvellePosition =
-            corps.position +
-            direction * vitesse * Time.fixedDeltaTime;
-
-        corps.MovePosition(nouvellePosition);
+        // On applique une vitesse au lieu de téléporter avec MovePosition :
+        // le moteur physique gère mieux les pentes du terrain et les
+        // collisions, et la gravité n'est plus écrasée à chaque pas.
+        corps.linearVelocity = new Vector3(
+            vitesseCible.x,
+            vitesseActuelle.y,
+            vitesseCible.z
+        );
 
         Quaternion rotationCible =
             Quaternion.LookRotation(direction, Vector3.up);
@@ -73,4 +97,19 @@ public class ControleurPersonnageAnime3D : MonoBehaviour
 
         corps.MoveRotation(nouvelleRotation);
     }
+
+    // GestionJeu désactive ce script à la fin de la partie : on arrête
+    // alors le personnage et son animation au lieu de le laisser glisser.
+    private void OnDisable()
+    {
+        if (corps != null)
+        {
+            Vector3 v = corps.linearVelocity;
+            corps.linearVelocity = new Vector3(0f, v.y, 0f);
+        }
+
+        if (animator != null)
+            animator.SetFloat(HashVitesse, 0f);
+    }
+
 }

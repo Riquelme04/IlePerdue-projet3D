@@ -8,11 +8,16 @@ public class GestionJeu : MonoBehaviour
 {
     // Instance unique accessible depuis les autres scripts :
     // GestionJeu.Instance.AjouterBatterie();
+    //
+    // static : la propriété appartient à la classe.
+    // get : les autres scripts peuvent lire Instance.
+    // private set : seule cette classe peut modifier Instance.
     public static GestionJeu Instance { get; private set; }
 
     [Header("Progression")]
 
     // Nombre de batteries nécessaires pour activer la sortie.
+    // SerializeField rend ce champ privé configurable dans l'Inspector.
     [SerializeField] private int objectifBatteries = 3;
 
     // Nombre de vies au début de la partie.
@@ -34,11 +39,19 @@ public class GestionJeu : MonoBehaviour
 
     [Header("Niveau")]
 
+    // Porte qui s'ouvre quand l'objectif de pièces est atteint.
+    [SerializeField] private PorteAutomatique porteAutomatique;
+
     // Porte activée lorsque l'objectif de batteries est atteint.
     [SerializeField] private GameObject porteSortie;
 
     // Script du joueur permettant de désactiver ses commandes.
-    // [SerializeField] private MouvementRobot joueur;
+    [SerializeField] private ControleurPersonnageAnime3D joueur;
+
+    [Header("Navigation")]
+
+    // Nom exact de la scène du menu (doit être dans Build Profiles).
+    [SerializeField] private string sceneMenu = "MenuPrincipal";
 
     // Script responsable des effets sonores.
     // [SerializeField] private AudioJeu audioJeu;
@@ -53,24 +66,25 @@ public class GestionJeu : MonoBehaviour
     private bool partieTerminee;
 
     // Propriété publique en lecture seule.
+    // => signifie ici : retourner la valeur de partieTerminee.
     public bool PartieTerminee => partieTerminee;
 
     // Retourne true si le nombre de batteries est suffisant.
+    // Cette condition est recalculée à chaque lecture de la propriété.
     public bool ObjectifAtteint => batteriesCollectees >= objectifBatteries;
 
     // Script déclenchant l'effet visuel lorsque le joueur perd une vie.
     // [SerializeField] private EffetDegatsJoueur effetDegatsJoueur;
 
     // Appelée dans l'éditeur quand une valeur change dans l'Inspector.
-    // AMÉLIORATION : avertit immédiatement si les deux panneaux sont
-    // le même objet (c'était la cause du bug "victoire à la défaite").
+    // Avertit si les deux panneaux sont le même objet.
     private void OnValidate()
     {
         if (panneauVictoire != null && panneauVictoire == panneauDefaite)
         {
             Debug.LogError(
                 "GestionJeu : Panneau Victoire et Panneau Défaite " +
-                "pointent vers le même objet ! Assigne Panneau_Defaite.",
+                "pointent vers le même objet !",
                 this);
         }
     }
@@ -79,18 +93,28 @@ public class GestionJeu : MonoBehaviour
     private void Awake()
     {
         // Si un autre gestionnaire existe déjà, détruit cet objet.
+        // Cela évite d'avoir deux gestionnaires actifs.
         if (Instance != null && Instance != this)
         {
             Destroy(gameObject);
             return;
         }
 
+        // Enregistre ce composant comme instance du gestionnaire.
         Instance = this;
     }
 
     // Initialise la partie.
     private void Start()
     {
+        // Sécurité : remet le temps à la normale (utile si on arrive
+        // depuis une scène laissée en pause).
+        Time.timeScale = 1f;
+
+        // Si le joueur n'est pas assigné dans l'Inspector, on le cherche.
+        if (joueur == null)
+            joueur = FindFirstObjectByType<ControleurPersonnageAnime3D>();
+
         vies = viesInitiales;
         batteriesCollectees = 0;
         partieTerminee = false;
@@ -108,6 +132,8 @@ public class GestionJeu : MonoBehaviour
     }
 
     // Ajoute des batteries au compteur.
+    // Sans argument, la valeur ajoutée est 1 :
+    // AjouterBatterie() équivaut à AjouterBatterie(1).
     public void AjouterBatterie(int valeur = 1)
     {
         if (partieTerminee)
@@ -117,15 +143,16 @@ public class GestionJeu : MonoBehaviour
         GetComponent<AudioJeu>()?.JouerCollecte();
         ActualiserInterface();
 
-        // AMÉLIORATION : un seul bloc au lieu de deux tests identiques
-        // (la porte était activée deux fois).
+        // Rien d'autre à faire tant que l'objectif n'est pas atteint.
         if (!ObjectifAtteint)
             return;
 
-        if (porteSortie != null)
+        if (porteAutomatique != null)
+            porteAutomatique.OuvrirPorte();   // La victoire vient de ZoneVictoire.
+        else if (porteSortie != null)
             porteSortie.SetActive(true);
         else
-            DeclencherVictoire(); // Permet de tester la victoire sans porte.
+            DeclencherVictoire();             // Permet de tester sans porte.
     }
 
     // Retire une vie, par exemple après une collision avec un ennemi.
@@ -136,6 +163,7 @@ public class GestionJeu : MonoBehaviour
             return;
 
         // Retire une vie sans descendre sous zéro.
+        // Mathf.Max retourne la plus grande des deux valeurs.
         vies = Mathf.Max(vies - 1, 0);
 
         // Joue le son d'impact.
@@ -153,20 +181,24 @@ public class GestionJeu : MonoBehaviour
             DeclencherDefaite();
     }
 
-    // Peut être appelée lorsque le joueur atteint la sortie.
+    // Appelée par ZoneVictoire lorsque le joueur traverse la porte.
     public void DeclencherVictoire()
     {
-        // Refuse la victoire si la partie est terminée
-        // OU si l'objectif de batteries n'est pas atteint.
+        // Refuse la victoire si :
+        // - la partie est déjà terminée;
+        // - OU l'objectif de batteries n'est pas atteint.
+        // || signifie OU et ! signifie NON.
         if (partieTerminee || !ObjectifAtteint) return;
 
+        // Marque la partie comme terminée.
         partieTerminee = true;
+        MettreJeuEnPause();
 
-        // AMÉLIORATION : vérification null pour éviter une exception.
+        // Affiche le panneau de victoire.
         if (panneauVictoire != null)
             panneauVictoire.SetActive(true);
 
-        // joueur.DesactiverCommandes();
+        // Joue le son de victoire.
         // audioJeu?.JouerVictoire();
     }
 
@@ -177,35 +209,43 @@ public class GestionJeu : MonoBehaviour
         if (partieTerminee) return;
 
         partieTerminee = true;
+        MettreJeuEnPause();
 
-        // Affiche UNIQUEMENT le panneau de défaite.
-        // AMÉLIORATION : on cache explicitement la victoire par sécurité.
-        if (panneauVictoire != null)
-            panneauVictoire.SetActive(false);
-
+        // Affiche le panneau de défaite.
         if (panneauDefaite != null)
             panneauDefaite.SetActive(true);
 
-        // joueur.DesactiverCommandes();
+        // Joue le son de défaite.
         // audioJeu?.JouerDefaite();
     }
 
     // Méthode appelée par MinuterieJeu lorsque le temps atteint zéro.
+    // Écriture raccourcie d'une méthode appelant DeclencherDefaite().
     public void TempsEcoule() => DeclencherDefaite();
 
     // Synchronise les éléments de l'interface avec l'état du jeu.
     private void ActualiserInterface()
     {
-        // AMÉLIORATION : null check ajouté (comme pour texteVies).
+        // Exemple : "Score : 2/3".
         if (texteBatteries != null)
             texteBatteries.text =
                 $"Score : {batteriesCollectees}/{objectifBatteries}";
 
+        // Exemple : "Vies : 2".
         if (texteVies != null)
             texteVies.text = $"Vies : {vies}";
 
         // Met à jour la barre uniquement si elle est assignée.
         if (barreProgression != null)
+            // L'opérateur ternaire suit la forme :
+            // condition ? valeurSiVrai : valeurSiFaux.
+            //
+            // Si l'objectif est positif, calcule la proportion collectée.
+            // Le cast (float) permet une division avec des décimales :
+            // 2 / 3 donnerait 0 avec des entiers;
+            // (float)2 / 3 donne environ 0,67.
+            //
+            // Sinon, utilise 0 pour éviter une division par zéro.
             barreProgression.fillAmount = objectifBatteries > 0
                 ? (float)batteriesCollectees / objectifBatteries
                 : 0f;
@@ -214,6 +254,27 @@ public class GestionJeu : MonoBehaviour
     // Peut être associée au OnClick d'un bouton "Recommencer".
     public void RecommencerPartie()
     {
+        Time.timeScale = 1f;
         SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
+    }
+
+    // Optionnel : bouton "Menu principal" des écrans de fin.
+    public void RetourMenu()
+    {
+        Time.timeScale = 1f;
+        SceneManager.LoadScene(sceneMenu);
+    }
+
+    // Met le jeu en pause à la fin de la partie.
+    private void MettreJeuEnPause()
+    {
+        if (joueur != null)
+            joueur.enabled = false;
+
+        Time.timeScale = 0f;
+
+        // Libère la souris pour pouvoir cliquer sur les boutons.
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
     }
 }
